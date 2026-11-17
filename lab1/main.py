@@ -308,12 +308,12 @@ for q in QP:
         else:
             print("Average value wasn't find")
 
-plt.plot(psnr_ffmpeg, bitrates)
+plt.plot(bitrates, psnr_ffmpeg)
 for i in range(len(QP)):
-    plt.annotate(f"QP={QP[i]}", (psnr_ffmpeg[i], bitrates[i]))
+    plt.annotate(f"QP={QP[i]}", (bitrates[i], psnr_ffmpeg[i]))
 plt.title("Кривая зависимости PSNR от битрейта по всем значениям QP")
-plt.xlabel("PSNR")
-plt.ylabel("Bitrate")
+plt.ylabel("PSNR")
+plt.xlabel("Bitrate")
 
 plt.savefig("results/Bitrate2PSNR.png")
 plt.close()
