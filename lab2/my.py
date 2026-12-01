@@ -111,6 +111,27 @@ def order_corners(corners, image):
     return ordered.reshape(-1, 2)
 
 
+def find_color_centers(image):
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    masks = {
+        "red": (
+            cv2.inRange(hsv, (0, 100, 80), (10, 255, 255))
+            | cv2.inRange(hsv, (170, 100, 80), (179, 255, 255))
+        ),
+        "green": cv2.inRange(hsv, (35, 100, 80), (85, 255, 255)),
+        "blue": cv2.inRange(hsv, (90, 100, 80), (135, 255, 255)),
+    }
+
+    centers = {}
+    for color, mask in masks.items():
+        m = cv2.moments(mask, binaryImage=True)
+        if m["m00"] == 0:
+            raise ValueError(f"Маркер {color} не найден")
+        centers[color] = (m["m10"] / m["m00"], m["m01"] / m["m00"])
+
+    return centers
+
+
 if __name__ == "__main__":
     # координаты внутренних углов
     cam_A_inner_corners_coordinates: list[Any] = list()
@@ -145,7 +166,7 @@ if __name__ == "__main__":
     for camera, corners_by_frame in base:
         image_points = []
         for corners in corners_by_frame:
-            image_points.append(np.ascontiguousarray(corners, dtype=np.float32))
+            image_points.append(corners)
 
         object_points = [board_xyz] * len(image_points)
 
@@ -182,3 +203,61 @@ if __name__ == "__main__":
     fig.tight_layout()
     fig.savefig(RESULTS_FOLDER / "reprojection_rms.png", dpi=180)
     plt.close(fig)
+
+    # находим углы доски на сценах A/B
+    scene_poses = {}
+
+    for camera in ("A", "B"):
+        filename = f"scene_{camera}.png"
+        corners = get_inner_corner_coordinates(filename)
+
+        _, K, dist, _, _ = calibration[camera]
+
+        ok, rvec, tvec = cv2.solvePnP(board_xyz, corners, K, dist)
+
+        if not ok:
+            raise RuntimeError()
+
+        R, _ = cv2.Rodrigues(rvec)
+        scene_poses[camera] = (R, tvec)
+
+        print(filename)
+        print("Вектор поворота:")
+        print(rvec.ravel())
+        print("Вектор смещения, мм:")
+        print(tvec.ravel())
+
+    colors = ("red", "green", "blue")
+    projection_matrices = {}
+    corrected_points = {}
+
+    for camera in ("A", "B"):
+        path = PATH_TO_DATA / f"scene_{camera}.png"
+        image = cv2.imread(path)
+        if image is None:
+            raise FileNotFoundError()
+
+        centers = find_color_centers(image)
+        pixels = np.array([centers[color] for color in colors], dtype=np.float64)
+
+        _, K, dist, _, _ = calibration[camera]
+        R, tvec = scene_poses[camera]
+
+        projection_matrices[camera] = K @ np.hstack((R, tvec))
+        corrected_points[camera] = (
+            cv2.undistortPoints(pixels.reshape(-1, 1, 2), K, dist, P=K).reshape(-1, 2).T
+        )
+
+        print(f"P_{camera} = \n{projection_matrices[camera]}")
+
+    points_4d = cv2.triangulatePoints(
+        projection_matrices["A"],
+        projection_matrices["B"],
+        corrected_points["A"],
+        corrected_points["B"],
+    )
+
+    points_3d = (points_4d[:3] / points_4d[3]).T
+
+    for color, (x, y, z) in zip(colors, points_3d):
+        print(f"{color}: X={x} Y={y} Z={z} мм")
